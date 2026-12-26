@@ -1,0 +1,13 @@
+/dist
+/node_modules
+*.tsbuildinfo
+*.log
+.DS_Store
+/coverage
+
+.env
+.env.production
+files/*firebase-adminsdk*.json
+
+/.idea
+/.vscode
