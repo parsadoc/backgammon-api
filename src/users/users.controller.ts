@@ -14,6 +14,15 @@ import { errorText } from '../const/error-messages.js';
 import { UpdateMeDto } from '../auth/auth.dto.js';
 import { toPublicUser } from './user.schema.js';
 import { matchLengths, UsersService } from './users.service.js';
+import { normalizeUsername, usernameProblem } from './username.js';
+
+function allowedAvatar(value: string) {
+  if (value.startsWith('https://') && value.length <= 500) return true;
+  return (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(value) &&
+    value.length <= 180000
+  );
+}
 
 @Controller('users')
 @UseGuards(AuthGuard)
@@ -34,6 +43,21 @@ export class UsersController {
     if (!user) return fail(errorText('userNotFound', wantsPersian(req)), 'not_found');
     const name = body.name?.trim();
     if (name) user.name = name;
+    if (body.username !== undefined) {
+      const problem = usernameProblem(body.username);
+      if (problem === 'invalid') {
+        return fail(errorText('usernameInvalid', wantsPersian(req)));
+      }
+      if (problem === 'reserved') {
+        return fail(errorText('usernameReserved', wantsPersian(req)));
+      }
+      const username = normalizeUsername(body.username);
+      const taken = await this.users.byUsername(username);
+      if (taken && String(taken._id) !== String(user._id)) {
+        return fail(errorText('usernameTaken', wantsPersian(req)), 'exists');
+      }
+      user.username = username;
+    }
     if (body.fcm !== undefined) user.fcm = body.fcm || undefined;
     if (body.matchLength !== undefined) {
       const length = Number(body.matchLength);
@@ -41,6 +65,14 @@ export class UsersController {
         return fail(errorText('badMatchLength', wantsPersian(req)));
       }
       user.matchLength = length;
+    }
+    if (body.cubeAllowed !== undefined) user.cubeAllowed = body.cubeAllowed === true;
+    if (body.avatar !== undefined) {
+      const avatar = body.avatar.trim();
+      if (avatar && !allowedAvatar(avatar)) {
+        return fail(errorText('avatarInvalid', wantsPersian(req)));
+      }
+      user.avatar = avatar || undefined;
     }
     user.lastSeenAt = new Date();
     await user.save();

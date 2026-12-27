@@ -16,8 +16,12 @@ export interface UserRecord {
   holder?: string;
   /// Last online choice: 1, 3, 5, or 0 for any.
   matchLength: number;
+  /// Last online choice for the doubling cube.
+  cubeAllowed: boolean;
   wins: number;
   losses: number;
+  /// Ranked points from online games against players who are not friends.
+  rating: number;
   createdAt: Date;
   lastSeenAt: Date;
 }
@@ -34,8 +38,10 @@ export const UserSchema = new Schema<UserRecord>(
     fcm: String,
     holder: String,
     matchLength: { type: Number, default: 0 },
+    cubeAllowed: { type: Boolean, default: true },
     wins: { type: Number, default: 0 },
     losses: { type: Number, default: 0 },
+    rating: { type: Number, default: 0 },
     createdAt: { type: Date, default: () => new Date() },
     lastSeenAt: { type: Date, default: () => new Date() },
   },
@@ -50,7 +56,9 @@ export function toPublicUser(user: UserRecord) {
     avatar: user.avatar ?? '',
     email: user.email ?? '',
     matchLength: user.matchLength ?? 0,
+    cubeAllowed: user.cubeAllowed !== false,
     wins: user.wins ?? 0,
     losses: user.losses ?? 0,
+    rating: user.rating ?? 0,
   };
 }

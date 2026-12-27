@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsOptional,
   IsString,
@@ -61,8 +62,22 @@ export class UpdateMeDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(20)
+  username?: string;
+
+  @IsOptional()
+  @IsString()
   fcm?: string;
 
   @IsOptional()
   matchLength?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  cubeAllowed?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200000)
+  avatar?: string;
 }

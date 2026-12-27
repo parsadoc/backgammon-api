@@ -9,6 +9,17 @@ const messages = {
   alreadyFriends: ['این بازیکن در لیست دوستان شماست', 'Already in your friends'],
   notFriends: ['این بازیکن در لیست دوستان شما نیست', 'Not in your friends'],
   badMatchLength: ['نوع مسابقه معتبر نیست', 'Unknown match length'],
+  usernameInvalid: [
+    'نام کاربری باید با حرف شروع شود و ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد',
+    'Username must start with a letter and be 3 to 20 letters, digits, or _',
+  ],
+  usernameReserved: ['این نام کاربری رزرو شده است', 'This username is reserved'],
+  usernameTaken: ['این نام کاربری گرفته شده است', 'This username is taken'],
+  cubeMismatch: [
+    'انتخاب دبل شما با این بازیکن یکی نیست',
+    'Your double choice does not match this player',
+  ],
+  avatarInvalid: ['عکس پروفایل معتبر نیست', 'The profile photo is not valid'],
   internalError: ['خطای داخلی سرور', 'Internal server error'],
 } as const;
 

@@ -28,6 +28,7 @@ interface Presence {
   user: ReturnType<typeof toPublicUser>;
   sockets: Set<string>;
   matchLength: number;
+  cubeAllowed: boolean;
   roomId: string | null;
 }
 
@@ -36,6 +37,7 @@ interface Invite {
   from: string;
   to: string;
   matchLength: number;
+  cubeAllowed: boolean;
   timer: NodeJS.Timeout;
 }
 
@@ -92,6 +94,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
         user: toPublicUser(user),
         sockets: new Set(),
         matchLength: user.matchLength ?? 0,
+        cubeAllowed: user.cubeAllowed !== false,
         roomId: null,
       };
       this.online.set(userID, presence);
@@ -108,7 +111,11 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       socket.emit('match:state', this.matchView(live, seat));
       this.broadcastMatch(live);
     }
-    socket.emit('hello', { user: presence.user, matchLength: presence.matchLength });
+    socket.emit('hello', {
+      user: presence.user,
+      matchLength: presence.matchLength,
+      cubeAllowed: presence.cubeAllowed,
+    });
     await this.sendFriends(userID);
     this.lobbyDirty = true;
   }
@@ -139,7 +146,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('lobby:watch')
   async watch(
     @ConnectedSocket() socket: Socket,
-    @MessageBody() body: { matchLength?: number },
+    @MessageBody() body: { matchLength?: number; cubeAllowed?: boolean },
   ): Promise<Reply> {
     const presence = this.presenceOf(socket);
     if (!presence) return refused('offline');
@@ -147,12 +154,18 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!(matchLengths as readonly number[]).includes(length)) {
       return refused('bad match length');
     }
+    const cubeAllowed =
+      body?.cubeAllowed === undefined ? presence.cubeAllowed : body.cubeAllowed === true;
     presence.matchLength = length;
+    presence.cubeAllowed = cubeAllowed;
     await this.users.updateOne(
       { _id: presence.user.id },
-      { $set: { matchLength: length } },
+      { $set: { matchLength: length, cubeAllowed } },
     );
     presence.user.matchLength = length;
+    presence.user.cubeAllowed = cubeAllowed;
+    const fresh = await this.users.findById(presence.user.id);
+    if (fresh) presence.user = toPublicUser(fresh);
     socket.emit('lobby:list', this.lobbyFor(presence));
     this.lobbyDirty = true;
     return done();
@@ -172,6 +185,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     const length = this.inviteLength(me, target, body?.matchLength);
     if (length === null) return refused('length');
+    if (me.cubeAllowed !== target.cubeAllowed) return refused('cube');
 
     this.dropInvitesOf(me.user.id);
     const invite: Invite = {
@@ -179,6 +193,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       from: me.user.id,
       to: target.user.id,
       matchLength: length,
+      cubeAllowed: me.cubeAllowed,
       timer: setTimeout(() => this.expireInvite(invite.id), environment.inviteSeconds * 1000),
     };
     this.invites.set(invite.id, invite);
@@ -186,6 +201,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       id: invite.id,
       from: me.user,
       matchLength: length,
+      cubeAllowed: me.cubeAllowed,
       seconds: environment.inviteSeconds,
     });
     if (target.sockets.size === 0) {
@@ -215,7 +231,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(room(invite.from)).emit('invite:declined', { id: invite.id });
       return refused('busy');
     }
-    this.startMatch(from, me, invite.matchLength);
+    this.startMatch(from, me, invite.matchLength, invite.cubeAllowed);
     return done();
   }
 
@@ -315,7 +331,12 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return asked === 1 || asked === 3 || asked === 5 ? asked : 5;
   }
 
-  private startMatch(a: Presence, b: Presence, matchLength: number) {
+  private startMatch(
+    a: Presence,
+    b: Presence,
+    matchLength: number,
+    cubeAllowed: boolean,
+  ) {
     const aWhite = randomInt(2) === 0;
     const player = (p: Presence): RoomPlayer => ({
       userID: p.user.id,
@@ -323,10 +344,15 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       username: p.user.username,
       avatar: p.user.avatar,
     });
-    const match = new MatchRoom(uuidv4(), matchLength, {
-      white: player(aWhite ? a : b),
-      black: player(aWhite ? b : a),
-    });
+    const match = new MatchRoom(
+      uuidv4(),
+      matchLength,
+      {
+        white: player(aWhite ? a : b),
+        black: player(aWhite ? b : a),
+      },
+      cubeAllowed,
+    );
     this.rooms.set(match.id, match);
     a.roomId = match.id;
     b.roomId = match.id;
@@ -369,6 +395,19 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
       await this.users.updateOne({ _id: winner }, { $inc: { wins: 1 } });
       await this.users.updateOne({ _id: loser }, { $inc: { losses: 1 } });
+      const friends = await this.friends.areFriends(winner, loser);
+      if (!friends) {
+        await this.users.updateOne({ _id: winner }, { $inc: { rating: 12 } });
+        const loserUser = await this.users.findById(loser);
+        const next = Math.max(0, (loserUser?.rating ?? 0) - 12);
+        await this.users.updateOne({ _id: loser }, { $set: { rating: next } });
+      }
+      for (const id of [winner, loser]) {
+        const presence = this.online.get(id);
+        const fresh = await this.users.findById(id);
+        if (presence && fresh) presence.user = toPublicUser(fresh);
+      }
+      this.lobbyDirty = true;
     } catch (error) {
       this.logger.warn(`Could not save match: ${String(error)}`);
     }
@@ -404,7 +443,14 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const mine = watcher.matchLength;
       const theirs = other.matchLength;
       if (mine !== 0 && theirs !== 0 && mine !== theirs) continue;
-      list.push({ ...other.user, matchLength: theirs, online: true, busy: false });
+      if (watcher.cubeAllowed !== other.cubeAllowed) continue;
+      list.push({
+        ...other.user,
+        matchLength: theirs,
+        cubeAllowed: other.cubeAllowed,
+        online: true,
+        busy: false,
+      });
     }
     list.sort((a, b) => a.name.localeCompare(b.name));
     return list;
