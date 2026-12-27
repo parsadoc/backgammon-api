@@ -90,6 +90,7 @@ function load(): (raw: string) => string {
 
 export function coreCall(input: {
   matchPoints: number;
+  cubeAllowed?: boolean;
   state?: CoreState | null;
   action?: CoreAction;
 }): CoreReply {

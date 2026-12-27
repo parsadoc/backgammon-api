@@ -2334,7 +2334,7 @@ B.a.D(q.db)
 q.N()
 return!0},
 aN(){var t=this,s=!1
-if(!t.CW)if(t.e>1&&t.c)if(!t.gM())if(t.w===B.f)if(t.at<64){s=t.ax
+if(!t.CW)if(t.c)if(!t.gM())if(t.w===B.f)if(t.at<64){s=t.ax
 s=s==null||s===t.r}if(!s)return!1
 t.w=B.o
 B.a.l(t.cx,B.A)
@@ -2446,7 +2446,7 @@ B.a.a2(c)
 a1=A.j(d.b,a4)
 j.push(A.ad(["points",b,"bar",a,"off",a0,"held",c,"remaining",a1],g,f))}a4=a2.ch
 a4=a4==null?null:A.ad(["winner",a4.a.b,"kind",a4.b.b,"points",a4.c,"passed",a4.d],g,u.K)
-return A.ad(["matchPoints",a3,"points",a5,"bar",a6,"off",a7,"held",a8,"turn",t.b,"stage",s.b,"die1",r,"die2",q,"openingTie",p,"remaining",o,"cubeValue",n,"cubeOwner",m,"scores",l,"gameOver",k,"history",j,"result",a4],g,u.X)},
+return A.ad(["matchPoints",a3,"cubeAllowed",a2.c,"points",a5,"bar",a6,"off",a7,"held",a8,"turn",t.b,"stage",s.b,"die1",r,"die2",q,"openingTie",p,"remaining",o,"cubeValue",n,"cubeOwner",m,"scores",l,"gameOver",k,"history",j,"result",a4],g,u.X)},
 aL(a1){var t,s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d,c,b=this,a="points",a0="remaining"
 u.G.a(a1)
 t=new A.bv()

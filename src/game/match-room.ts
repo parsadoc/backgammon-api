@@ -43,6 +43,7 @@ export class MatchRoom {
     readonly id: string,
     readonly matchPoints: number,
     readonly players: Record<Seat, RoomPlayer>,
+    readonly cubeAllowed = true,
   ) {
     this.state = this.call().state;
     this.retime(Date.now());
@@ -143,6 +144,7 @@ export class MatchRoom {
       id: this.id,
       seq: this.seq,
       matchPoints: this.matchPoints,
+      cubeAllowed: this.cubeAllowed,
       you: forSeat,
       players: this.players,
       state: this.state,
@@ -218,6 +220,7 @@ export class MatchRoom {
   private call(action?: CoreAction): CoreReply {
     return coreCall({
       matchPoints: this.matchPoints,
+      cubeAllowed: this.cubeAllowed,
       state: this.state ?? null,
       action,
     });
