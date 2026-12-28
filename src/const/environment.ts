@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 export const environment = {
-  port: Number(process.env.PORT) || 3010,
+  port: Number(process.env.PORT) || 4020,
   nodeEnv: process.env.NODE_ENV,
   jwtSecret: process.env.JWT_SECRET || 'backgammon-dev-secret',
   mongoDBUrl:
