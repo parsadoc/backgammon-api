@@ -3,6 +3,18 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomInt } from 'node:crypto';
 import { Model } from 'mongoose';
 import { UserRecord, userSchemaName } from './user.schema.js';
+import {
+  normalizeAppBuild,
+  normalizeAppVersion,
+  normalizeHolder,
+  normalizeLaunchId,
+  normalizePlatform,
+  normalizeTimeZone,
+  normalizeUtcOffset,
+  platformFromHolder,
+  statsFromIran,
+  type UserStatsInput,
+} from './user-stats.js';
 
 export const matchLengths = [0, 1, 3, 5] as const;
 
@@ -43,5 +55,50 @@ export class UsersService {
 
   async touch(id: string) {
     await this.users.updateOne({ _id: id }, { $set: { lastSeenAt: new Date() } });
+  }
+
+  /// Counts one app open. The same launch id is ignored.
+  async rememberLaunch(userID: string, launchId: string): Promise<void> {
+    const id = normalizeLaunchId(launchId);
+    if (!id) return;
+    await this.users.updateOne(
+      { _id: userID, lastLaunchId: { $ne: id } },
+      { $inc: { launchCount: 1 }, $set: { lastLaunchId: id, lastSeenAt: new Date() } },
+    );
+  }
+
+  /// Version, token, store, and clock fields used only for stats.
+  statsPatch(input: UserStatsInput): Partial<UserRecord> {
+    const $set: Partial<UserRecord> = {};
+    const holder = normalizeHolder(input.holder);
+    if (holder) $set.holder = holder;
+    if (input.fcm !== undefined) $set.fcm = input.fcm || undefined;
+    const platform =
+      normalizePlatform(input.platform) ?? platformFromHolder(holder ?? input.holder);
+    if (platform) $set.platform = platform;
+    const version = normalizeAppVersion(input.appVersion);
+    if (version) $set.appVersion = version;
+    const build = normalizeAppBuild(input.appBuild);
+    if (build != null) $set.appBuild = build;
+    const zone = normalizeTimeZone(input.timeZone);
+    if (zone) $set.timeZone = zone;
+    const offset = normalizeUtcOffset(input.utcOffsetMinutes);
+    if (offset != null) $set.utcOffsetMinutes = offset;
+    const fromIran = statsFromIran({
+      holder: holder ?? input.holder,
+      timeZone: zone ?? input.timeZone,
+      utcOffsetMinutes: offset ?? input.utcOffsetMinutes,
+    });
+    if (fromIran !== undefined) $set.isFromIran = fromIran;
+    return $set;
+  }
+
+  async rememberStats(userID: string, input: UserStatsInput): Promise<void> {
+    const $set = this.statsPatch(input);
+    if (Object.keys($set).length > 0) {
+      $set.lastSeenAt = new Date();
+      await this.users.updateOne({ _id: userID }, { $set });
+    }
+    if (input.launchId) await this.rememberLaunch(userID, input.launchId);
   }
 }

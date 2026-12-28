@@ -24,10 +24,14 @@ Nginx snippet: `deploy/nginx-backgammon.conf`.
 
 ## Routes (prefix `/api`)
 
-- `POST auth/device` `{deviceID, holder?, fcm?}` → `{accessToken, user}`
-- `POST auth/email` `{email, deviceID, name?, googleId?, avatar?}` → `{accessToken, user}`
+- `POST auth/device` `{deviceID, holder?, fcm?, platform?, appVersion?, appBuild?, timeZone?, utcOffsetMinutes?, launchId?}` → `{accessToken, user}`
+- `POST auth/email` `{email, deviceID, name?, googleId?, avatar?, holder?, fcm?, platform?, appVersion?, appBuild?, timeZone?, utcOffsetMinutes?, launchId?}` → `{accessToken, user}`
 - `POST auth/link-email` (Bearer) same body
-- `GET users/me`, `PUT users/me` `{name?, fcm?, matchLength?}`
+- `GET users/me`, `PUT users/me` `{name?, fcm?, matchLength?, platform?, appVersion?, appBuild?, timeZone?, utcOffsetMinutes?, launchId?}`
+
+Stats headers, same idea as the car-race API: `x-app-version`, `x-app-build`,
+`x-app-holder`, `x-app-platform`, `x-app-launch`, `x-time-zone`, `x-utc-offset`.
+These values stay on the user row for stats and are not returned to the player.
 - `GET friends`, `POST friends` `{username}`, `DELETE friends/:id`
 
 ## Socket events
