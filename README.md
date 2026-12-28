@@ -12,8 +12,15 @@ by `scripts/sync-core.sh` (runs from `../backgammon`, or `BACKGAMMON_ROOT`).
 cp .env.dev .env
 npm install
 npm run build
-npm start          # copies .env.dev, listens on 0.0.0.0:3010
+npm start          # copies .env.dev, listens on 0.0.0.0:4020
 ```
+
+## Deploy
+
+Push to `production` runs `.github/workflows/deploy-production.yml`.
+The API listens on port 4020 at `/usr/projects/backgammon-api`.
+MongoDB uses the same cluster as car-race, database `backgammon`.
+Nginx snippet: `deploy/nginx-backgammon.conf`.
 
 ## Routes (prefix `/api`)
 
@@ -35,3 +42,5 @@ Server → client: `hello`, `lobby:list`, `friends:list`, `invite:received`,
 `session:expired`.
 
 Push needs a Firebase service account (`FIREBASE_SERVICE_ACCOUNT_PATH`).
+The file stays out of git. Production reads `FIREBASE_SERVICE_ACCOUNT_JSON`
+from the GitHub secret of the same name.

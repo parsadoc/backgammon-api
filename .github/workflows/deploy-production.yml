@@ -1,0 +1,144 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches:
+      - production
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Checkout backgammon
+        id: backgammon
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: parsadoc/Backgammon
+          ref: dev
+          path: backgammon
+          token: ${{ secrets.BACKGAMMON_CHECKOUT_TOKEN || github.token }}
+
+      - name: Setup Dart
+        if: steps.backgammon.outcome == 'success'
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build project
+        env:
+          BACKGAMMON_ROOT: ${{ steps.backgammon.outcome == 'success' && format('{0}/backgammon', github.workspace) || '' }}
+        run: npm run build
+
+      - name: Write production env
+        env:
+          MONGODB_URL: ${{ secrets.MONGODB_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$MONGODB_URL" ] || [ -z "$JWT_SECRET" ]; then
+            echo "MONGODB_URL and JWT_SECRET secrets are required"
+            exit 1
+          fi
+          umask 077
+          FIREBASE_PATH=
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            mkdir -p files
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > files/firebase-adminsdk.json
+            FIREBASE_PATH=./files/firebase-adminsdk.json
+          fi
+          {
+            echo "PORT=4020"
+            echo "NODE_ENV=production"
+            echo "MONGODB_URL=${MONGODB_URL}"
+            echo "JWT_SECRET=${JWT_SECRET}"
+            echo "FIREBASE_SERVICE_ACCOUNT_PATH=${FIREBASE_PATH}"
+            echo "FIREBASE_SERVICE_ACCOUNT_JSON="
+          } > .env.production
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass
+
+      - name: Test SSH connection
+        env:
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          for i in {1..3}; do
+            if sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST "echo 'SSH connection successful'"; then
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying in 2 seconds..."
+            sleep 2
+          done
+          echo "SSH connection failed after 3 attempts"
+          exit 1
+
+      - name: Copy dist and required files to server
+        env:
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: /usr/projects/backgammon-api
+        run: |
+          sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=60 -o ServerAliveCountMax=3 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST "mkdir -p $DEPLOY_PATH"
+          sshpass -p "$SSH_PASSWORD" rsync -avz -e "ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR" --delete \
+            dist/ \
+            $SSH_USER@$SSH_HOST:$DEPLOY_PATH/dist/
+          sshpass -p "$SSH_PASSWORD" scp -P $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR package.json package-lock.json .env.production $SSH_USER@$SSH_HOST:$DEPLOY_PATH/
+          if [ -f files/firebase-adminsdk.json ]; then
+            sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST "mkdir -p $DEPLOY_PATH/files"
+            sshpass -p "$SSH_PASSWORD" scp -P $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR files/firebase-adminsdk.json $SSH_USER@$SSH_HOST:$DEPLOY_PATH/files/
+          fi
+          sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST "cd $DEPLOY_PATH && cp .env.production .env"
+
+      - name: Install production dependencies on server
+        env:
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: /usr/projects/backgammon-api
+        run: |
+          sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=60 -o ServerAliveCountMax=3 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST \
+            "cd $DEPLOY_PATH && npm ci --omit=dev --ignore-scripts"
+
+      - name: Restart PM2 application
+        env:
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: /usr/projects/backgammon-api
+        run: |
+          sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=60 -o ServerAliveCountMax=3 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST \
+            "cd $DEPLOY_PATH && pm2 delete backgammon-api 2>/dev/null || true && pm2 start dist/main.js --name backgammon-api --update-env"
+
+      - name: Check deployment status
+        env:
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          sshpass -p "$SSH_PASSWORD" ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=60 -o ServerAliveCountMax=3 -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $SSH_USER@$SSH_HOST \
+            "pm2 status backgammon-api"
