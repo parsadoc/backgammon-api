@@ -20,6 +20,14 @@ export class UsersService {
     return this.users.find({ _id: { $in: ids } });
   }
 
+  /// Players with ranked points, best first; wins break ties.
+  top(limit = 50) {
+    return this.users
+      .find({ rating: { $gt: 0 } })
+      .sort({ rating: -1, wins: -1 })
+      .limit(limit);
+  }
+
   byUsername(username: string) {
     return this.users.findOne({ username: username.trim().toLowerCase() });
   }

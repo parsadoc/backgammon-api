@@ -38,7 +38,7 @@ export const UserSchema = new Schema<UserRecord>(
     fcm: String,
     holder: String,
     matchLength: { type: Number, default: 0 },
-    cubeAllowed: { type: Boolean, default: true },
+    cubeAllowed: { type: Boolean, default: false },
     wins: { type: Number, default: 0 },
     losses: { type: Number, default: 0 },
     rating: { type: Number, default: 0 },
@@ -47,6 +47,19 @@ export const UserSchema = new Schema<UserRecord>(
   },
   { _id: false, collection: 'users', versionKey: false },
 );
+
+/// A leaderboard row. It is shown to everyone, so it carries no email.
+export function toRankedUser(user: UserRecord) {
+  return {
+    id: String(user._id),
+    username: user.username,
+    name: user.name,
+    avatar: user.avatar ?? '',
+    wins: user.wins ?? 0,
+    losses: user.losses ?? 0,
+    rating: user.rating ?? 0,
+  };
+}
 
 export function toPublicUser(user: UserRecord) {
   return {

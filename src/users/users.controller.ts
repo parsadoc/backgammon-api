@@ -12,7 +12,7 @@ import { wantsPersian } from '../common/persian.js';
 import { fail, ok, SR } from '../common/server-response.js';
 import { errorText } from '../const/error-messages.js';
 import { UpdateMeDto } from '../auth/auth.dto.js';
-import { toPublicUser } from './user.schema.js';
+import { toPublicUser, toRankedUser } from './user.schema.js';
 import { matchLengths, UsersService } from './users.service.js';
 import { normalizeUsername, usernameProblem } from './username.js';
 
@@ -34,6 +34,12 @@ export class UsersController {
     const user = await this.users.byId(req.user!.userID);
     if (!user) return fail(errorText('userNotFound', wantsPersian(req)), 'not_found');
     return ok(toPublicUser(user));
+  }
+
+  @Get('top')
+  async top(): Promise<SR> {
+    const users = await this.users.top();
+    return ok(users.map(toRankedUser));
   }
 
   /// Name, push token, and the saved online match choice.
