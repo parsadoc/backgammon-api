@@ -64,7 +64,7 @@ export class UsersController {
       }
       user.username = username;
     }
-    if (body.fcm !== undefined) user.fcm = body.fcm || undefined;
+    Object.assign(user, this.users.statsPatch(body));
     if (body.matchLength !== undefined) {
       const length = Number(body.matchLength);
       if (!(matchLengths as readonly number[]).includes(length)) {
@@ -82,6 +82,9 @@ export class UsersController {
     }
     user.lastSeenAt = new Date();
     await user.save();
+    if (body.launchId) {
+      await this.users.rememberLaunch(String(user._id), body.launchId);
+    }
     return ok(toPublicUser(user));
   }
 }

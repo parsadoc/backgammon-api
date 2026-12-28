@@ -1,11 +1,13 @@
 import {
   IsBoolean,
   IsEmail,
+  IsInt,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class DeviceLoginDto {
   @IsString()
@@ -19,6 +21,35 @@ export class DeviceLoginDto {
   @IsOptional()
   @IsString()
   fcm?: string;
+
+  @IsOptional()
+  @IsString()
+  platform?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  appVersion?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  appBuild?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timeZone?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  utcOffsetMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  launchId?: string;
 }
 
 export class EmailLoginDto {
@@ -52,6 +83,35 @@ export class EmailLoginDto {
   @IsOptional()
   @IsString()
   fcm?: string;
+
+  @IsOptional()
+  @IsString()
+  platform?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  appVersion?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  appBuild?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timeZone?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  utcOffsetMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  launchId?: string;
 }
 
 export class UpdateMeDto {
@@ -68,6 +128,35 @@ export class UpdateMeDto {
   @IsOptional()
   @IsString()
   fcm?: string;
+
+  @IsOptional()
+  @IsString()
+  platform?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  appVersion?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  appBuild?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timeZone?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  utcOffsetMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  launchId?: string;
 
   @IsOptional()
   matchLength?: number;

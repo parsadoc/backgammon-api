@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { environment } from '../const/environment.js';
 import { toPublicUser, UserRecord } from '../users/user.schema.js';
+import { mergeStats, readStatsHints, type UserStatsInput } from '../users/user-stats.js';
 import { UsersService } from '../users/users.service.js';
 import { DeviceLoginDto, EmailLoginDto } from './auth.dto.js';
 
@@ -13,19 +14,19 @@ export class AuthService {
   ) {}
 
   /// Finds the guest account of this device, or opens a new one.
-  async deviceLogin(body: DeviceLoginDto) {
+  async deviceLogin(body: DeviceLoginDto, hints: UserStatsInput = {}) {
     const deviceID = body.deviceID.trim();
     let user = await this.users.users.findOne({ deviceID });
     if (!user) {
-      user = await this.createUser({ deviceID, holder: body.holder });
+      user = await this.createUser({ deviceID, holder: body.holder ?? hints.holder });
     }
-    this.keepLoginFields(user, body);
+    await this.keepLoginFields(user, mergeStats(body, hints));
     return this.session(await user.save());
   }
 
   /// Signs in or creates the player from the email Google Sign-In returned.
   /// A guest on this device keeps their account and username.
-  async emailLogin(body: EmailLoginDto) {
+  async emailLogin(body: EmailLoginDto, hints: UserStatsInput = {}) {
     const email = body.email.trim().toLowerCase();
     const deviceID = body.deviceID.trim();
     let user = await this.users.users.findOne({ email });
@@ -43,25 +44,26 @@ export class AuthService {
           deviceID,
           email,
           name: body.name,
-          holder: body.holder,
+          holder: body.holder ?? hints.holder,
         });
       }
     }
     if (body.googleId?.trim()) user.googleId = body.googleId.trim();
     if (body.avatar?.startsWith('https://')) user.avatar = body.avatar;
-    this.keepLoginFields(user, body);
+    await this.keepLoginFields(user, mergeStats(body, hints));
     return this.session(await user.save());
   }
 
   /// Links Google to the signed-in guest. When the email already owns an
   /// account, this device moves to that account.
-  async linkEmail(userID: string, body: EmailLoginDto) {
+  async linkEmail(userID: string, body: EmailLoginDto, hints: UserStatsInput = {}) {
     const current = await this.users.byId(userID);
     if (!current) return null;
     const email = body.email.trim().toLowerCase();
     const owner = await this.users.users.findOne({ email });
     if (owner && owner._id !== current._id) {
       await this.claimDevice(owner, body.deviceID.trim());
+      await this.keepLoginFields(owner, mergeStats(body, hints));
       return this.session(await owner.save());
     }
     current.email = email;
@@ -70,7 +72,12 @@ export class AuthService {
     if (body.name?.trim() && current.name === current.username) {
       current.name = body.name.trim();
     }
+    await this.keepLoginFields(current, mergeStats(body, hints));
     return this.session(await current.save());
+  }
+
+  statsHints(req: { header(name: string): string | undefined }) {
+    return readStatsHints(req);
   }
 
   private async createUser(fields: {
@@ -86,16 +93,21 @@ export class AuthService {
       deviceID: fields.deviceID,
       email: fields.email,
       holder: fields.holder,
+      launchCount: 0,
     });
   }
 
-  private keepLoginFields(
-    user: UserRecord & { holder?: string; fcm?: string },
-    body: { holder?: string; fcm?: string },
+  private async keepLoginFields(
+    user: UserRecord & { save(): Promise<unknown> },
+    body: UserStatsInput,
   ) {
-    if (body.holder && !user.holder) user.holder = body.holder;
-    if (body.fcm) user.fcm = body.fcm;
+    Object.assign(user, this.users.statsPatch(body));
     user.lastSeenAt = new Date();
+    const launchId = body.launchId;
+    if (launchId && user.lastLaunchId !== launchId) {
+      user.launchCount = (user.launchCount ?? 0) + 1;
+      user.lastLaunchId = launchId;
+    }
   }
 
   /// One device belongs to one account at a time.

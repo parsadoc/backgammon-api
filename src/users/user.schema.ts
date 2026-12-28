@@ -12,8 +12,26 @@ export interface UserRecord {
   email?: string;
   googleId?: string;
   avatar?: string;
+  /// Push token. Stored for stats and notices, not returned to players.
   fcm?: string;
+  /// Store the build came from: bazaar, myket, google, or apple.
   holder?: string;
+  /// Last known device: android, ios, or other.
+  platform?: 'android' | 'ios' | 'other';
+  /// App version currently in use, such as `1.3.0`.
+  appVersion?: string;
+  /// Build number of the version currently in use.
+  appBuild?: number;
+  /// How many times this player opened the app while signed in.
+  launchCount: number;
+  /// Launch id already counted. Not returned by the API.
+  lastLaunchId?: string;
+  /// Device time-zone name, refreshed when the app opens.
+  timeZone?: string;
+  /// Minutes east of UTC, refreshed when the app opens.
+  utcOffsetMinutes?: number;
+  /// Set from store or clock. Returned only for admin stats.
+  isFromIran?: boolean;
   /// Last online choice: 1, 3, 5, or 0 for any.
   matchLength: number;
   /// Last online choice for the doubling cube.
@@ -36,7 +54,15 @@ export const UserSchema = new Schema<UserRecord>(
     googleId: { type: String, unique: true, sparse: true, trim: true },
     avatar: String,
     fcm: String,
-    holder: String,
+    holder: { type: String, index: true },
+    platform: { type: String, index: true },
+    appVersion: { type: String, index: true },
+    appBuild: Number,
+    launchCount: { type: Number, default: 0 },
+    lastLaunchId: String,
+    timeZone: String,
+    utcOffsetMinutes: Number,
+    isFromIran: Boolean,
     matchLength: { type: Number, default: 0 },
     cubeAllowed: { type: Boolean, default: false },
     wins: { type: Number, default: 0 },
