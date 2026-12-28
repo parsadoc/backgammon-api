@@ -227,8 +227,9 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(room(invite.from)).emit('invite:declined', { id: invite.id });
       return done();
     }
-    if (!from || from.roomId || me.roomId) {
-      this.server.to(room(invite.from)).emit('invite:declined', { id: invite.id });
+    if (!from) return refused('gone');
+    if (from.roomId || me.roomId) {
+      this.server.to(room(invite.from)).emit('invite:declined', { id: invite.id, reason: 'busy' });
       return refused('busy');
     }
     this.startMatch(from, me, invite.matchLength, invite.cubeAllowed);
@@ -435,11 +436,12 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  /// Players a watcher sees: online, free, and wanting a matching length.
+  /// Players a watcher sees: online and wanting a matching length. Those
+  /// already playing are marked busy and listed last.
   private lobbyFor(watcher: Presence) {
     const list = [];
     for (const other of this.online.values()) {
-      if (other.user.id === watcher.user.id || other.roomId) continue;
+      if (other.user.id === watcher.user.id) continue;
       const mine = watcher.matchLength;
       const theirs = other.matchLength;
       if (mine !== 0 && theirs !== 0 && mine !== theirs) continue;
@@ -449,10 +451,10 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
         matchLength: theirs,
         cubeAllowed: other.cubeAllowed,
         online: true,
-        busy: false,
+        busy: Boolean(other.roomId),
       });
     }
-    list.sort((a, b) => a.name.localeCompare(b.name));
+    list.sort((a, b) => Number(a.busy) - Number(b.busy) || a.name.localeCompare(b.name));
     return list;
   }
 
