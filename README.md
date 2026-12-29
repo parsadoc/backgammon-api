@@ -17,7 +17,8 @@ npm start          # copies .env.dev, listens on 0.0.0.0:4020
 
 ## Deploy
 
-Push to `production` runs `.github/workflows/deploy-production.yml`.
+`npm run publish` syncs the Dart core, merges `dev` into `production`,
+and pushes. Push to `production` runs `.github/workflows/deploy-production.yml`.
 The API listens on port 4020 at `/usr/projects/backgammon-api`.
 MongoDB uses the same cluster as car-race, database `backgammon`.
 Public URLs are under `https://lingua-talk.com/app/backgammon/`.
