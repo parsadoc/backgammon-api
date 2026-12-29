@@ -20,7 +20,10 @@ npm start          # copies .env.dev, listens on 0.0.0.0:4020
 Push to `production` runs `.github/workflows/deploy-production.yml`.
 The API listens on port 4020 at `/usr/projects/backgammon-api`.
 MongoDB uses the same cluster as car-race, database `backgammon`.
-Nginx snippet: `deploy/nginx-backgammon.conf`.
+Public URLs are under `https://lingua-talk.com/app/backgammon/`.
+Paste `deploy/nginx-backgammon.conf` into the lingua-talk.com server
+block, next to `/app/shooti` and above Lingua's catch-all. The deploy
+does not reload nginx.
 
 ## Routes (prefix `/api`)
 
