@@ -18,7 +18,11 @@ export interface PlayerAction {
   accept?: boolean;
 }
 
+const seats: Seat[] = ['white', 'black'];
 const other = (seat: Seat): Seat => (seat === 'white' ? 'black' : 'white');
+
+/// The least a player gets after the clock was stopped for them.
+const resumeMs = 10_000;
 
 /// One live match. The compiled rules decide every move; this class only
 /// decides who may act and keeps the clocks.
@@ -31,13 +35,17 @@ export class MatchRoom {
   winner: Seat | null = null;
   reason: EndReason | null = null;
 
+  /// Ended without a winner because a player never came back.
+  cancelled = false;
+
   /// When each missing player dropped, in ms.
   awaySince: Partial<Record<Seat, number>> = {};
+  /// Missing long enough that the opponent has been told.
+  awayNoticed = new Set<Seat>();
   nextAsked = new Set<Seat>();
 
-  /// Opening roll: players who asked to roll. The server rolls for both
-  /// once both have asked, or when the clock runs out.
-  private openingAsked = new Set<Seat>();
+  /// What was left on a clock stopped for a missing player.
+  private heldMs: number | null = null;
 
   constructor(
     readonly id: string,
@@ -56,7 +64,7 @@ export class MatchRoom {
   }
 
   get over(): boolean {
-    return this.winner !== null;
+    return this.winner !== null || this.cancelled;
   }
 
   get matchOver(): boolean {
@@ -70,7 +78,9 @@ export class MatchRoom {
   /// Applies one action from [seat]. Null when it is not allowed now.
   act(seat: Seat, action: PlayerAction, now: number): CoreReply | null {
     if (this.over) return null;
-    if (this.state.stage === 'opening') return this.openingRoll(seat, action, now);
+    if (this.state.stage === 'opening') {
+      return action.type === 'roll' ? this.throwOpening([seat], now) : null;
+    }
     if (!this.mayAct(seat, action.type)) return null;
     const reply = this.call(this.toCoreAction(action));
     if (!reply?.ok) return null;
@@ -87,10 +97,35 @@ export class MatchRoom {
     }
     this.winner = other(seat);
     this.reason = reason;
-    this.deadline = null;
-    this.passAt = null;
+    this.stopClocks();
     this.seq++;
     return reply;
+  }
+
+  setAway(seat: Seat, now: number) {
+    if (this.over || this.awaySince[seat] !== undefined) return;
+    this.awaySince[seat] = now;
+    this.holdClock(now);
+  }
+
+  comeBack(seat: Seat, now: number) {
+    if (this.awaySince[seat] === undefined) return;
+    delete this.awaySince[seat];
+    this.awayNoticed.delete(seat);
+    this.seq++;
+    this.holdClock(now);
+  }
+
+  /// Only the player left waiting may give the match up without a result.
+  mayCancel(seat: Seat): boolean {
+    return !this.over && this.awayNoticed.has(other(seat));
+  }
+
+  cancel() {
+    if (this.over) return;
+    this.cancelled = true;
+    this.stopClocks();
+    this.seq++;
   }
 
   /// Next game of the match. Both players must ask.
@@ -101,42 +136,58 @@ export class MatchRoom {
     const reply = this.call({ type: 'next' });
     if (!reply.ok) return null;
     this.nextAsked.clear();
-    this.openingAsked.clear();
     this.commit(reply, now);
     return 'started';
   }
 
-  /// Passes a blocked turn, or ends the match when a clock ran out.
-  tick(now: number): { kind: 'pass' | 'timeout'; reply: CoreReply | null } | null {
+  /// Passes a blocked turn, throws the dice for a slow player, ends the
+  /// match when a decision took too long, and watches missing players.
+  tick(now: number): { reply: CoreReply | null } | null {
     if (this.over) return null;
-    for (const seat of ['white', 'black'] as Seat[]) {
+    for (const seat of seats) {
       const since = this.awaySince[seat];
-      if (since && now - since >= environment.reconnectSeconds * 1000) {
-        return { kind: 'timeout', reply: this.resign(seat, 'left') };
+      if (since === undefined) continue;
+      if (now - since >= environment.awayLimitSeconds * 1000) {
+        this.cancel();
+        return { reply: null };
+      }
+      if (
+        now - since >= environment.awayNoticeSeconds * 1000 &&
+        !this.awayNoticed.has(seat)
+      ) {
+        this.awayNoticed.add(seat);
+        this.seq++;
+        return { reply: null };
       }
     }
     if (this.passAt && now >= this.passAt) {
       const reply = this.call({ type: 'pass' });
       if (reply.ok) this.commit(reply, now);
-      return { kind: 'pass', reply };
+      return { reply };
     }
     if (this.deadline && now >= this.deadline) {
-      // In the opening the server rolls for whoever did not ask.
       if (this.state.stage === 'opening') {
-        return { kind: 'pass', reply: this.rollOpening(now) };
+        return { reply: this.throwOpening(this.actors(), now) };
       }
-      return { kind: 'timeout', reply: this.resign(this.waitingOn(), 'timeout') };
+      if (this.state.stage === 'preRoll') {
+        const reply = this.call({ type: 'roll' });
+        if (reply.ok) this.commit(reply, now);
+        return { reply };
+      }
+      return { reply: this.resign(this.actors()[0], 'timeout') };
     }
     return null;
   }
 
-  /// A player who must act now. In the opening, both must ask to roll.
-  waitingOn(): Seat {
-    if (this.state.stage === 'opening') {
-      return this.openingAsked.has('white') ? 'black' : 'white';
+  /// The players who must act now.
+  actors(): Seat[] {
+    const { stage, turn, die1, die2, openingTie, gameOver } = this.state;
+    if (gameOver) return [];
+    if (stage === 'opening') {
+      if (openingTie) return [...seats];
+      return seats.filter((seat) => (seat === 'white' ? die1 : die2) === 0);
     }
-    if (this.state.stage === 'doubleOffer') return other(this.state.turn);
-    return this.state.turn;
+    return [stage === 'doubleOffer' ? other(turn) : turn];
   }
 
   view(forSeat: Seat) {
@@ -148,14 +199,14 @@ export class MatchRoom {
       you: forSeat,
       players: this.players,
       state: this.state,
-      openingAsked: [...this.openingAsked],
       deadline: this.deadline,
       serverNow: Date.now(),
       winner: this.winner,
       reason: this.reason,
+      cancelled: this.cancelled,
       matchOver: this.over || this.matchOver,
       nextAsked: [...this.nextAsked],
-      away: Object.keys(this.awaySince),
+      away: [...this.awayNoticed],
     };
   }
 
@@ -193,28 +244,25 @@ export class MatchRoom {
     return { type: action.type } as CoreAction;
   }
 
-  /// Both players ask, then the server rolls one die for each.
-  private openingRoll(seat: Seat, action: PlayerAction, now: number) {
-    if (action.type !== 'roll' || this.openingAsked.has(seat)) return null;
-    this.openingAsked.add(seat);
-    if (this.openingAsked.size < 2) {
-      this.seq++;
-      return this.call();
-    }
-    return this.rollOpening(now);
-  }
-
-  private rollOpening(now: number): CoreReply | null {
-    let reply = this.call({ type: 'roll' });
-    // A tie rolls again by itself.
-    for (let i = 0; i < 20 && reply.ok && reply.state.openingTie; i++) {
+  /// The opening: one die for each of [throwers] who has not thrown yet.
+  private throwOpening(throwers: Seat[], now: number): CoreReply | null {
+    let last: CoreReply | null = null;
+    for (const seat of throwers) {
+      const reply = this.call({ type: 'rollOpening', player: seat });
+      if (!reply.ok) continue;
       this.state = reply.state;
-      reply = this.call({ type: 'roll' });
+      last = reply;
+      if (reply.state.stage !== 'opening') break;
     }
-    if (!reply.ok) return null;
-    this.openingAsked.clear();
-    this.commit(reply, now);
-    return reply;
+    if (!last) return null;
+    if (last.state.stage !== 'opening' || last.state.openingTie) {
+      this.commit(last, now);
+    } else {
+      // The clock keeps running for the player still to throw.
+      this.seq++;
+      this.holdClock(now);
+    }
+    return last;
   }
 
   private call(action?: CoreAction): CoreReply {
@@ -238,14 +286,35 @@ export class MatchRoom {
   }
 
   private retime(now: number, reply?: CoreReply) {
-    this.passAt = null;
-    this.deadline = null;
+    this.stopClocks();
     if (this.over || this.state.gameOver) return;
     const check = reply ?? this.call();
     if (check.blocked || check.closedOut) {
       this.passAt = now + environment.autoPassMs;
       return;
     }
-    this.deadline = now + environment.turnSeconds * 1000;
+    const rolling =
+      this.state.stage === 'opening' || this.state.stage === 'preRoll';
+    const seconds = rolling ? environment.rollSeconds : environment.turnSeconds;
+    this.deadline = now + seconds * 1000;
+    this.holdClock(now);
+  }
+
+  private stopClocks() {
+    this.passAt = null;
+    this.deadline = null;
+    this.heldMs = null;
+  }
+
+  /// Stops the clock while a player who has to act is missing.
+  private holdClock(now: number) {
+    const held = this.actors().some((seat) => this.awaySince[seat] !== undefined);
+    if (held && this.deadline !== null) {
+      this.heldMs = this.deadline - now;
+      this.deadline = null;
+    } else if (!held && this.heldMs !== null) {
+      this.deadline = now + Math.max(this.heldMs, resumeMs);
+      this.heldMs = null;
+    }
   }
 }

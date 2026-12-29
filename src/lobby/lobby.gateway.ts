@@ -41,6 +41,12 @@ interface Invite {
   timer: NodeJS.Timeout;
 }
 
+interface Ask {
+  from: string;
+  to: string;
+  at: number;
+}
+
 /// Every handler answers its caller with this, as the socket.io ack.
 type Reply = { ok: boolean; error?: string; data?: unknown };
 
@@ -51,7 +57,12 @@ const room = (userID: string) => `user:${userID}`;
 
 /// Online play over one socket per app. Presence, the player list,
 /// invites, and live matches all go through here.
-@WebSocketGateway({ cors: { origin: '*' } })
+@WebSocketGateway({
+  cors: { origin: '*' },
+  // Short, so a dropped network is noticed within seconds.
+  pingInterval: 4000,
+  pingTimeout: 4000,
+})
 export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server: Server;
 
@@ -60,6 +71,8 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly socketUser = new Map<string, string>();
   private readonly invites = new Map<string, Invite>();
   private readonly rooms = new Map<string, MatchRoom>();
+  /// Offline friends asked to play, keyed by "from:to".
+  private readonly asks = new Map<string, Ask>();
   private lobbyDirty = false;
 
   constructor(
@@ -89,6 +102,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     await socket.join(room(userID));
 
     let presence = this.online.get(userID);
+    const arrived = !presence;
     if (!presence) {
       presence = {
         user: toPublicUser(user),
@@ -107,7 +121,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (live) {
       presence.roomId = live.id;
       const seat = live.seatOf(userID)!;
-      delete live.awaySince[seat];
+      live.comeBack(seat, Date.now());
       socket.emit('match:state', this.matchView(live, seat));
       this.broadcastMatch(live);
     }
@@ -115,8 +129,10 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       user: presence.user,
       matchLength: presence.matchLength,
       cubeAllowed: presence.cubeAllowed,
+      matchId: live?.id ?? null,
     });
     await this.sendFriends(userID);
+    if (arrived) this.answerAsks(presence);
     this.lobbyDirty = true;
   }
 
@@ -134,7 +150,7 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const live = this.roomOf(userID);
     if (live && !live.over) {
       const seat = live.seatOf(userID)!;
-      live.awaySince[seat] = Date.now();
+      live.setAway(seat, Date.now());
       this.broadcastMatch(live);
     }
     void this.users.updateOne({ _id: userID }, { $set: { lastSeenAt: new Date() } });
@@ -183,34 +199,52 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (target.user.id === me.user.id) return refused('self');
     if (me.roomId || target.roomId) return refused('busy');
 
-    const length = this.inviteLength(me, target, body?.matchLength);
+    // A friend is invited to the inviter's match; strangers must agree.
+    const friends = await this.friends.areFriends(me.user.id, target.user.id);
+    const length = friends
+      ? me.matchLength || 5
+      : this.inviteLength(me, target, body?.matchLength);
     if (length === null) return refused('length');
-    if (me.cubeAllowed !== target.cubeAllowed) return refused('cube');
+    if (!friends && me.cubeAllowed !== target.cubeAllowed) return refused('cube');
 
-    this.dropInvitesOf(me.user.id);
-    const invite: Invite = {
-      id: uuidv4(),
-      from: me.user.id,
-      to: target.user.id,
-      matchLength: length,
-      cubeAllowed: me.cubeAllowed,
-      timer: setTimeout(() => this.expireInvite(invite.id), environment.inviteSeconds * 1000),
-    };
-    this.invites.set(invite.id, invite);
-    this.server.to(room(target.user.id)).emit('invite:received', {
-      id: invite.id,
-      from: me.user,
-      matchLength: length,
-      cubeAllowed: me.cubeAllowed,
-      seconds: environment.inviteSeconds,
-    });
-    if (target.sockets.size === 0) {
-      const record = await this.users.findById(target.user.id);
-      void this.push.send(record?.fcm, 'تخته نرد', `${me.user.name} شما را به بازی دعوت کرد`, {
-        type: 'invite',
-      });
-    }
+    const invite = this.createInvite(me, target, length);
     return done({ id: invite.id, seconds: environment.inviteSeconds });
+  }
+
+  /// Sends an offline friend a push asking to play.
+  @SubscribeMessage('invite:notify')
+  async notifyFriend(
+    @ConnectedSocket() socket: Socket,
+    @MessageBody() body: { to?: string },
+  ): Promise<Reply> {
+    const me = this.presenceOf(socket);
+    if (!me) return refused('offline');
+    const to = String(body?.to ?? '');
+    if (!to || to === me.user.id) return refused('self');
+    if (!(await this.friends.areFriends(me.user.id, to))) {
+      return refused('not friends');
+    }
+    if (this.online.has(to)) return refused('online');
+
+    const key = `${me.user.id}:${to}`;
+    const now = Date.now();
+    const last = this.asks.get(key);
+    if (last && now - last.at < environment.askAgainSeconds * 1000) {
+      return refused('wait');
+    }
+    this.asks.set(key, { from: me.user.id, to, at: now });
+    const record = await this.users.findById(to);
+    const sent = await this.push.send(
+      record?.fcm,
+      'نردستان',
+      `«${me.user.name}» می‌خواهد با شما بازی کند`,
+      { type: 'invite' },
+    );
+    if (!sent) {
+      this.asks.delete(key);
+      return refused('no push');
+    }
+    return done();
   }
 
   @SubscribeMessage('invite:answer')
@@ -281,6 +315,17 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       await this.finishIfOver(match);
     }
     this.releaseRoom(match);
+    return done();
+  }
+
+  @SubscribeMessage('match:cancel')
+  matchCancel(@ConnectedSocket() socket: Socket): Reply {
+    const live = this.liveRoom(socket);
+    if (!live) return refused('no match');
+    if (!live.match.mayCancel(live.seat)) return refused('not allowed');
+    live.match.cancel();
+    this.broadcastMatch(live.match);
+    this.releaseRoom(live.match);
     return done();
   }
 
@@ -432,7 +477,8 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const event = match.tick(now);
       if (!event) continue;
       this.broadcastMatch(match, event.reply);
-      if (match.over) void this.finishIfOver(match);
+      if (match.cancelled) this.releaseRoom(match);
+      else if (match.over) void this.finishIfOver(match);
     }
   }
 
@@ -487,6 +533,45 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private async broadcastFriendStatus() {
     for (const userID of this.online.keys()) await this.sendFriends(userID);
+  }
+
+  private createInvite(from: Presence, to: Presence, matchLength: number): Invite {
+    this.dropInvitesOf(from.user.id);
+    const invite: Invite = {
+      id: uuidv4(),
+      from: from.user.id,
+      to: to.user.id,
+      matchLength,
+      cubeAllowed: from.cubeAllowed,
+      timer: setTimeout(() => this.expireInvite(invite.id), environment.inviteSeconds * 1000),
+    };
+    this.invites.set(invite.id, invite);
+    this.server.to(room(to.user.id)).emit('invite:received', {
+      id: invite.id,
+      from: from.user,
+      matchLength,
+      cubeAllowed: from.cubeAllowed,
+      seconds: environment.inviteSeconds,
+    });
+    return invite;
+  }
+
+  /// A friend who was asked has opened the app: invite them for whoever
+  /// asked and is still here.
+  private answerAsks(target: Presence) {
+    const now = Date.now();
+    for (const [key, ask] of this.asks) {
+      if (ask.to !== target.user.id) continue;
+      this.asks.delete(key);
+      const from = this.online.get(ask.from);
+      if (!from || from.roomId || target.roomId) continue;
+      if (now - ask.at > environment.askSeconds * 1000) continue;
+      const invite = this.createInvite(from, target, from.matchLength || 5);
+      this.server
+        .to(room(ask.from))
+        .emit('invite:sent', { id: invite.id, to: ask.to });
+      return;
+    }
   }
 
   private closeInvite(invite: Invite) {

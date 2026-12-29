@@ -15,12 +15,14 @@ export class PushService {
     title: string,
     body: string,
     data: Record<string, string> = {},
-  ): Promise<void> {
-    if (!token || !this.ready()) return;
+  ): Promise<boolean> {
+    if (!token || !this.ready()) return false;
     try {
       await getMessaging().send({ token, notification: { title, body }, data });
+      return true;
     } catch (error) {
       this.logger.warn(`Push failed: ${String(error)}`);
+      return false;
     }
   }
 

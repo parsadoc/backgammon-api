@@ -57,7 +57,7 @@ export type CoreAction =
   | { type: 'roll' | 'undo' | 'end' | 'pass' | 'double' | 'next' }
   | { type: 'move'; from: number; to: number; die: number }
   | { type: 'respond'; accept: boolean }
-  | { type: 'resign'; player: Seat };
+  | { type: 'rollOpening' | 'resign'; player: Seat };
 
 interface CoreGlobal {
   backgammonCall?: (raw: string) => string;
