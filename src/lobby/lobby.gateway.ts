@@ -188,10 +188,10 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('invite:send')
-  async sendInvite(
+  sendInvite(
     @ConnectedSocket() socket: Socket,
-    @MessageBody() body: { to?: string; matchLength?: number },
-  ): Promise<Reply> {
+    @MessageBody() body: { to?: string },
+  ): Reply {
     const me = this.presenceOf(socket);
     if (!me) return refused('offline');
     const target = body?.to ? this.online.get(body.to) : undefined;
@@ -199,14 +199,8 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (target.user.id === me.user.id) return refused('self');
     if (me.roomId || target.roomId) return refused('busy');
 
-    // A friend is invited to the inviter's match; strangers must agree.
-    const friends = await this.friends.areFriends(me.user.id, target.user.id);
-    const length = friends
-      ? me.matchLength || 5
-      : this.inviteLength(me, target, body?.matchLength);
-    if (length === null) return refused('length');
-    if (!friends && me.cubeAllowed !== target.cubeAllowed) return refused('cube');
-
+    // The match is the inviter's choice; the other side sees it and may say no.
+    const length = me.matchLength || target.matchLength || 5;
     const invite = this.createInvite(me, target, length);
     return done({ id: invite.id, seconds: environment.inviteSeconds });
   }
@@ -366,17 +360,6 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return match && seat ? { match, seat } : null;
   }
 
-  /// A player who picked "all" takes the other side's length. Two "all"
-  /// players play to 5. Otherwise both must want the same length.
-  private inviteLength(me: Presence, target: Presence, asked?: number): number | null {
-    const mine = me.matchLength;
-    const theirs = target.matchLength;
-    if (mine !== 0 && theirs !== 0) return mine === theirs ? mine : null;
-    if (mine !== 0) return mine;
-    if (theirs !== 0) return theirs;
-    return asked === 1 || asked === 3 || asked === 5 ? asked : 5;
-  }
-
   private startMatch(
     a: Presence,
     b: Presence,
@@ -482,19 +465,15 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  /// Players a watcher sees: online and wanting a matching length. Those
-  /// already playing are marked busy and listed last.
+  /// Everyone else online, with their match choice; the app picks the closest.
+  /// Those already playing are marked busy and listed last.
   private lobbyFor(watcher: Presence) {
     const list = [];
     for (const other of this.online.values()) {
       if (other.user.id === watcher.user.id) continue;
-      const mine = watcher.matchLength;
-      const theirs = other.matchLength;
-      if (mine !== 0 && theirs !== 0 && mine !== theirs) continue;
-      if (watcher.cubeAllowed !== other.cubeAllowed) continue;
       list.push({
         ...other.user,
-        matchLength: theirs,
+        matchLength: other.matchLength,
         cubeAllowed: other.cubeAllowed,
         online: true,
         busy: Boolean(other.roomId),
