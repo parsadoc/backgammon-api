@@ -51,7 +51,7 @@ describe('MatchRoom', () => {
     expect(match.deadline! - now).toBe(environment.turnSeconds * 1000);
   });
 
-  it('gives the roll 40 seconds', () => {
+  it('gives the roll 50 seconds', () => {
     const before = Date.now();
     const match = room();
     expect(match.deadline! - before).toBeGreaterThanOrEqual(roll);

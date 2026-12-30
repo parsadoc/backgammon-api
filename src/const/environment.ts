@@ -12,9 +12,9 @@ export const environment = {
   firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
 
   /// Seconds to throw the dice before the server throws them.
-  rollSeconds: Number(process.env.ROLL_SECONDS) || 40,
+  rollSeconds: Number(process.env.ROLL_SECONDS) || 50,
   /// Seconds to move or answer a double before losing the match.
-  turnSeconds: Number(process.env.TURN_SECONDS) || 60,
+  turnSeconds: Number(process.env.TURN_SECONDS) || 50,
   /// Seconds a player is gone before the opponent is told and may cancel.
   awayNoticeSeconds: 10,
   /// Seconds after which a match with a missing player is cancelled.
