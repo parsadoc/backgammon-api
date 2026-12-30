@@ -1,4 +1,5 @@
 import { environment } from '../const/environment.js';
+import { coreCall } from './core/core.js';
 import { MatchRoom, RoomPlayer } from './match-room.js';
 
 const player = (userID: string): RoomPlayer => ({
@@ -49,6 +50,25 @@ describe('MatchRoom', () => {
     }
     expect(match.state.stage).toBe('moving');
     expect(match.deadline! - now).toBe(environment.turnSeconds * 1000);
+  });
+
+  it('knows who had moved and who was far ahead', () => {
+    const match = room();
+    const now = Date.now();
+    open(match, now);
+    const actor = match.actors()[0];
+    const waiter = actor === 'white' ? 'black' : 'white';
+    const [step] = coreCall({ matchPoints: 1, state: match.state }).legal;
+
+    match.act(actor, { type: 'move', ...step }, now);
+    expect(match.steps[actor]).toBe(1);
+    match.act(actor, { type: 'undo' }, now);
+    expect(match.steps).toEqual({ white: 0, black: 0 });
+
+    match.state.bar[actor === 'white' ? 0 : 1] = 2;
+    match.resign(actor, 'left');
+    expect(match.winner).toBe(waiter);
+    expect(match.farAhead).toBe(true);
   });
 
   it('gives the roll 50 seconds', () => {

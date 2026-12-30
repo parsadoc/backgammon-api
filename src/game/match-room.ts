@@ -24,6 +24,9 @@ const other = (seat: Seat): Seat => (seat === 'white' ? 'black' : 'white');
 /// The least a player gets after the clock was stopped for them.
 const resumeMs = 10_000;
 
+/// A pip lead this large means the game was as good as won.
+const clearLeadPips = 30;
+
 /// One live match. The compiled rules decide every move; this class only
 /// decides who may act and keeps the clocks.
 export class MatchRoom {
@@ -43,6 +46,11 @@ export class MatchRoom {
   /// Missing long enough that the opponent has been told.
   awayNoticed = new Set<Seat>();
   nextAsked = new Set<Seat>();
+
+  /// Checker steps each player has kept, over the whole match.
+  readonly steps: Record<Seat, number> = { white: 0, black: 0 };
+  /// The winner was clearly ahead when the other side gave up.
+  farAhead = false;
 
   /// What was left on a clock stopped for a missing player.
   private heldMs: number | null = null;
@@ -84,12 +92,15 @@ export class MatchRoom {
     if (!this.mayAct(seat, action.type)) return null;
     const reply = this.call(this.toCoreAction(action));
     if (!reply?.ok) return null;
+    if (action.type === 'move') this.steps[seat]++;
+    if (action.type === 'undo') this.steps[seat]--;
     this.commit(reply, now);
     return reply;
   }
 
   resign(seat: Seat, reason: EndReason): CoreReply | null {
     if (this.over) return null;
+    this.farAhead = this.leads(other(seat));
     let reply: CoreReply | null = null;
     if (!this.state.gameOver) {
       reply = this.call({ type: 'resign', player: seat });
@@ -208,6 +219,28 @@ export class MatchRoom {
       nextAsked: [...this.nextAsked],
       away: [...this.awayNoticed],
     };
+  }
+
+  /// Ahead in the running game, or in the score between two games.
+  private leads(seat: Seat): boolean {
+    const { gameOver, scores } = this.state;
+    if (gameOver) {
+      const [white, black] = scores;
+      return seat === 'white' ? white > black : black > white;
+    }
+    return this.pips(other(seat)) - this.pips(seat) >= clearLeadPips;
+  }
+
+  /// Pips left to bear every checker off. White counts are positive.
+  private pips(seat: Seat): number {
+    const white = seat === 'white';
+    return this.state.points.reduce(
+      (total, value, index) => {
+        const count = Math.max(0, white ? value : -value);
+        return total + count * (white ? index + 1 : 24 - index);
+      },
+      this.state.bar[white ? 0 : 1] * 25,
+    );
   }
 
   private mayAct(seat: Seat, type: string): boolean {

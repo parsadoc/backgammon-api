@@ -20,6 +20,7 @@ import { FriendsService } from '../friends/friends.service.js';
 import { CoreReply, Seat } from '../game/core/core.js';
 import { MatchRecord, matchSchemaName } from '../game/match.schema.js';
 import { EndReason, MatchRoom, RoomPlayer } from '../game/match-room.js';
+import { ratingChange } from '../game/rating.js';
 import { PushService } from '../push/push.service.js';
 import { toPublicUser, UserRecord, userSchemaName } from '../users/user.schema.js';
 import { matchLengths } from '../users/users.service.js';
@@ -409,7 +410,8 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (this.saved.has(key)) return;
     this.saved.add(key);
     const winner = match.players[match.winner!].userID;
-    const loser = match.players[match.winner === 'white' ? 'black' : 'white'].userID;
+    const loserSeat: Seat = match.winner === 'white' ? 'black' : 'white';
+    const loser = match.players[loserSeat].userID;
     try {
       await this.matches.create({
         players: [
@@ -426,9 +428,15 @@ export class LobbyGateway implements OnGatewayConnection, OnGatewayDisconnect {
       await this.users.updateOne({ _id: loser }, { $inc: { losses: 1 } });
       const friends = await this.friends.areFriends(winner, loser);
       if (!friends) {
-        await this.users.updateOne({ _id: winner }, { $inc: { rating: 12 } });
-        const loserUser = await this.users.findById(loser);
-        const next = Math.max(0, (loserUser?.rating ?? 0) - 12);
+        const loserRating = (await this.users.findById(loser))?.rating ?? 0;
+        const { gain, loss } = ratingChange({
+          reason: match.reason as EndReason,
+          loserRating,
+          loserSteps: match.steps[loserSeat],
+          farAhead: match.farAhead,
+        });
+        await this.users.updateOne({ _id: winner }, { $inc: { rating: gain } });
+        const next = Math.max(0, loserRating - loss);
         await this.users.updateOne({ _id: loser }, { $set: { rating: next } });
       }
       for (const id of [winner, loser]) {
